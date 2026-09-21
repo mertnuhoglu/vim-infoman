@@ -13,7 +13,7 @@
 "	function! GotoDefArg(line, nogitignore) "  || ((b92df8f3-0ca4-4977-96ff-944d17e70498))
 "	function! GetRefArg(line)  || ((c639de96-98d0-4152-8718-62bae2c089ce))
 " function! RefId()  " SPC ru || ((7beea565-31fa-47a9-9d63-6202bfe0b7d4))
-" function! RefIdAnywhere()  "  SPC rb || ((2d02c19a-405d-45ba-8b5a-91ed92589e3f))
+" function! RefIdFromFileName()  "  SPC rb || ((c944e3f4-27c2-43ef-93cb-aecce7aaa7ea))
 " function! GotoBlockOrWikilink() " SPC fd || ((5caa9c16-3450-426e-aa81-5b1879e1eb41))
 " function! IdPair() || ((a9b3bd34-46d9-4e2a-9b19-984b3d2c853a))
 " function GrepInString(pattern, string) || ((254af958-f8a5-48be-8e35-9ea5fa71bdaa))
@@ -47,6 +47,9 @@ let g:RefType = {
       \ 'vimhelp': 'vimhelp',
       \ 'unquoted_filename': 'unquoted_filename',
       \ 'url': 'url',
+      \ 'nu_path': 'nu_path',
+      \ 'simplenote': 'simplenote',
+      \ 'ex_command': 'ex_command',
       \}
 
 " sort words in a line
@@ -472,6 +475,7 @@ command! CopyUrl call CopyUrl()
 command! CopyRefId call CopyUrl()
 
 function! Strip2(input_string)
+	" dls-lua: local function strip2(input_string) || ((4fe2e0fc-2e74-4133-b15b-183d662ff589))
   let a0 = substitute(a:input_string, '^\_s*\(.\{-}\)\_s*$', '\1', '')
 	let a1 = substitute(a0, '^#* ', '', '')
 	let a2 = substitute(a1, '`', '', 'g')
@@ -479,6 +483,8 @@ function! Strip2(input_string)
 endfunction
 
 function! Strip(input_string)
+	" dls-lua: local function strip(input_string) || ((cf148be2-d5c8-4c89-9793-2e851222dc14))
+	" 20260217 exmp Strip
   let a2 = Strip2(a:input_string)
 	let a3 = substitute(a2, ':\s*$', '', 'g')
 	return a3
@@ -537,7 +543,72 @@ endfunction
 command! RefIdNewS call RefIdNewS()
 "command! IdG call RefIdNewS()
 
-function! LogseqBlockTitleExtractPure(line)
+function! LogseqBlockTitle2Dict(input)
+  " id:: f35ac646-b6c8-47e8-951d-88392cdd76a6
+  " date:: 20251209
+	" dls-lua: local function bbl2tbl(input) || ((70c0ee87-ab73-41d3-bea1-cee292a1b060))
+	"
+	" Usage:
+	" let input = "Title of some task `s/cancel t/tag`"
+	" let e = LogseqBlockTitle2Dict(input)
+	" " {'tags': ['s/cancel', 't/tag'], 'title': 'Title of some task'}
+	"
+	" mplm: [[20251209-logseq-block-title-to-dict.vim]]
+	" spcs: Vim: Parse Logseq Block Title to Dictionary   || ((220e112c-e585-4262-902e-409c62089c02))
+	" f/exmp:: [[20251209-redis-set-status--from-cln-attr-03.lua]]
+	" f/exmp:: [[20251209-redis-set-status--from-cln-attr.lua]]
+	let cleaned = substitute(a:input, '\s\+', ' ', 'g')
+	let cleaned = trim(cleaned)
+
+	" ── Backtick style first ─────────────────────────────────────────────
+	let bt_match = matchlist(cleaned, '^\(.\{-}\)\s*`\([^`]*\)`$')
+	if !empty(bt_match)
+		let title = trim(bt_match[1])
+		let tags_str = bt_match[2]
+		" Only keep tokens that contain / (to avoid picking up random words)
+		let tags = []
+		for token in split(tags_str, '\s\+')
+			if token =~ '/'
+				call add(tags, token)
+			endif
+		endfor
+		if !empty(tags)
+			return {'title': title, 'tags': tags}
+		endif
+	endif
+
+	" ── Hashtag style ────────────────────────────────────────────────────
+	let tags = []
+	let title_parts = []
+
+	for part in split(cleaned, '\s\+')
+		if part =~ '^#\S\+/\S\+$'
+			" Strip the # and collect as tag
+			call add(tags, substitute(part, '^#', '', ''))
+		else
+			call add(title_parts, part)
+		endif
+	endfor
+
+	if !empty(tags)
+		let title = join(title_parts, ' ')
+		return {'title': title, 'tags': tags}
+	endif
+
+	" Fallback: no recognizable tags
+	return {'title': cleaned, 'tags': []}
+endfunction
+
+function! LogseqBlockTitleExtractPure(line, opts = {})  " #f/myst
+  " id:: e9196ada-b5f0-4bfa-8b80-fd5982207892
+  " date:: 20251202
+	" f/exmp:: [[20251209-redis-set-status--from-cln-attr.lua]]
+	" f/exmp:: [[20251209-redis-set-status--from-cln-attr-03.lua]]
+	" lua: local function bbl_title(line, opts) || ((97b978ba-7827-4edb-bcd3-eb877b2ca506))
+	let opts = a:opts
+	echo opts
+	call WriteRunlogVim("# LogseqBlockTitleExtractPure():")
+	call WriteRunlogVim(string(opts))
 	let line = a:line
 
 	" <url:...> metnini silelim
@@ -554,16 +625,23 @@ function! LogseqBlockTitleExtractPure(line)
 	let line03b = substitute(line03, ' TODO', ' #TODO', '')
 
 	" prb: `#tag` handling:
-	" a01: Remove `#tag` or `#ns/tag` or `#tag:` or `#ns/tag-word` inside line
-	let line04 = substitute(line03b, '#\(\w\|[-\/]\)\+:\?', '', 'g')
-	" a02: Wrap with backtick
-	"> line03: #stnd #f/qry title
-	" let line04a = substitute(line03b, '#\([^: ]\+\)\([: ]\|$\)\@=', '`\1`', 'g')
-	"> line04a: `stnd``f/qry` title
-	" let line04b = substitute(line04a, '\(\w\)` `\(\w\)', '\1 \2', 'g')
-	"> line04b: `stnd f/qry` title
-	" let line04 = substitute(line04b, '\(`[^`]\+`\)[: ]\+\(.\+\)', '\2 \1', 'g')
-	"> line04: title `stnd f/qry`
+	if has_key(opts, 'tag') && opts['tag'] == v:true
+		call WriteRunlogVim("inside tag")
+		call WriteRunlogVim(line03b)
+		" a02: Wrap with backtick
+		"> line03: #stnd #f/qry title
+		let line04a = substitute(line03b, '#\([^: ]\+\)\([: ]\|$\)\@=', '`\1`', 'g')
+		"> line04a: `stnd``f/qry` title
+		let line04b = substitute(line04a, '\(\w\)` `\(\w\)', '\1 \2', 'g')
+		"> line04b: `stnd f/qry` title
+		let line04 = substitute(line04b, '\(`[^`]\+`\)[: ]\+\(.\+\)', '\2 \1', 'g')
+		"> line04: title `stnd f/qry`
+	else
+		call WriteRunlogVim("inside non-tag")
+		" a01: Remove `#tag` or `#ns/tag` or `#tag:` or `#ns/tag-word` inside line
+		let line04 = substitute(line03b, '#\(\w\|[-\/]\)\+:\?', '', 'g')
+	endif
+	echo line04
 
   " Remove internal references inside line
 	" Ex: Karar hikayesi: ((fc8d3a93-debf-4203-b8aa-f824e5170d10)) Düzenli bir kalite güvence süreci oluşturalım
@@ -601,7 +679,7 @@ function! LogseqBlockTitleExtractClipboard()
 endfunction
 command! LogseqBlockTitleExtractClipboard call LogseqBlockTitleExtractClipboard()
 
-function! LogseqBlockTitleExtract() "  id=g15048
+function! LogseqBlockTitleExtract(line, opts = {}) "  id=g15048
   " id:: 93c08786-6da0-4d2d-be2b-6ec588b05c04
 	" global logseq compatible ID
 	"
@@ -609,28 +687,31 @@ function! LogseqBlockTitleExtract() "  id=g15048
   " - #dcsn Karar hikayesi: ((fc8d3a93-debf-4203-b8aa-f824e5170d10)) Düzenli bir kalite güvence süreci oluşturalım
   "   id:: c51669bf-833d-4790-b008-29b22f374c9a
 	" output (text):
-	normal! ^"ly$
-	let line = @l
+	" normal! ^"ly$
+	" let line = @l
 
-	let rs = LogseqBlockTitleExtractPure(line)
+	let rs = LogseqBlockTitleExtractPure(a:line, a:opts)
   let @* = rs
   let @l = rs
   return rs
 endfunction
 command! LogseqBlockTitleExtract call LogseqBlockTitleExtract()
 
-function! LogseqLineExtractWithoutIdString() "  
+function! Bbl2Title(line, opts = {}) "  
 	" id:: 0d18472a-470d-4f22-9be1-de6a6367c1e1
+	"
+	" renamed: LogseqLineExtractWithoutIdString -> Bbl2Title
+	" dls-lua: local function logseq_line_extract_without_id_string(line, opts) || ((bcbf1be6-a88e-4c1d-a0e6-28c1ba3c927b))
 	" global logseq compatible ID
 	"
 	" input (file):
   " - #dcsn Karar hikayesi: ((fc8d3a93-debf-4203-b8aa-f824e5170d10)) Düzenli bir kalite güvence süreci oluşturalım
   "   id:: c51669bf-833d-4790-b008-29b22f374c9a
 	" output (text):
-	let line = LogseqBlockTitleExtract()
+	let line02 = LogseqBlockTitleExtract(a:line, a:opts)
 	" Remove: id=g... string
 	" Ex: #stnd #vim #myst Sürekli düzenlediğim dosyalar: which-key > edit_map altında id=g14521
-	let line05 = substitute(line, ' id=g\d\+\s*$', '', '')
+	let line05 = substitute(line02, ' id=g\d\+\s*$', '', '')
 	" Remove: url from markdown link
 	" 	> [Datascript and Datomic: Data Modeling for Heroes - Mark Bastian - YouTube](https://www.youtube.com/watch?v=tV4pHW_WOrY&t=1s) || ((96d81571-64a4-4420-be93-d5f312d60f2a))
 	" 	->
@@ -641,10 +722,11 @@ function! LogseqLineExtractWithoutIdString() "
   let @l = line06
   return line06
 endfunction
-command! LogseqLineExtractWithoutIdString call LogseqLineExtractWithoutIdString()
+command! Bbl2Title call Bbl2Title()
 
-function! LogseqUuidExtract() " 
+function! LogseqUuidExtract(line) " 
 	" id:: 7562e184-6b4f-4bde-a20e-a6b3e55e6bdd
+	" lua: local function bbl_uuid(line) || ((3a3674ca-4b68-49b7-a767-749d166f7aa5))
 	" global logseq compatible ID
 	"
 	" input (file):
@@ -652,10 +734,24 @@ function! LogseqUuidExtract() "
 	" output (text):
 	"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
 	" normal! ^ww"iy$
-	let f01 = getline(line('.'))
+	let line = a:line
 	let regex_uuid = '[0-9a-f]\{8}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{4}-[0-9a-f]\{12}'
-	let f02 = matchstr(f01, regex_uuid)
-	let uuid = f02
+	let uuid = matchstr(line, regex_uuid)
+
+  return uuid
+endfunction
+
+function! LogseqUuidExtractFf() " 
+	" f/ffcl::  function! LogseqUuidExtract() "  || ((7562e184-6b4f-4bde-a20e-a6b3e55e6bdd))
+	" global logseq compatible ID
+	"
+	" input (file):
+	"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
+	" output (text):
+	"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
+	" normal! ^ww"iy$
+	let line = getline('.')
+	let uuid = LogseqUuidExtract(line)
 
   return uuid
 endfunction
@@ -664,6 +760,7 @@ command! LogseqUuidExtract call LogseqUuidExtract()
 function! LogseqUuidGenerate() " 
 	" id:: 28b54720-15de-41f1-959b-04d7d59faa22
 	" exmp: [[20250413-exmp-LogseqUuidGenerate.vim]]
+	" dls-lua: local function logseq_uuid_generate() || ((6f5dcb33-7cfd-4abb-9dde-bde35e57e45a))
 	" global logseq compatible ID
 	"
 	" input (file):
@@ -671,11 +768,7 @@ function! LogseqUuidGenerate() "
 	" output (file):
 	" - opt5: make it a function 
 	"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
-	" normal! o  id::  
-	" Generate uuid
-	" normal! $x
-	" normal! k^
-	" 20250413 exmp LogseqUuidGenerate
+	"   date:: 20260306
 	let uuid = GenUuid()
 	let ext = g:GetCFileExt()
 	let idline = "id:: " . uuid
@@ -691,33 +784,49 @@ function! LogseqUuidGenerate() "
 	endif
 	let line02 = indentation . line01
 	let dateLine01 = "date:: " . GetDt()
-	let dateLine02 = indentation . Line2Comment4Ext(dateLine01, ext)
 	if ext == 'md'
-		call append(line("."), line02)
+		let dateLine02 = indentation . dateLine01
 	else
-		call append(line("."), [line02, dateLine02])
+		let dateLine02 = indentation . Line2Comment4Ext(dateLine01, ext)
 	endif
+	call append(line("."), [line02, dateLine02])
+	" if ext == 'md'
+	" 	call append(line("."), line02)
+	" else
+	" 	call append(line("."), [line02, dateLine02])
+	" endif
 endfunction
 command! LogseqUuidGenerate call LogseqUuidGenerate()
 
-function! RefId()  " SPC ru
+function! RefId(opts = {})  " SPC ru
 	" id:: 7beea565-31fa-47a9-9d63-6202bfe0b7d4
-	" global logseq compatible ID
 	"
-	" input (file):
+	" dls-lua: local function ref_id(opts) || ((41765602-76a6-4da6-952c-ce8f5d6f44e0))
+	"
+	" description:
+	" Append to the current line a block id according to the logseq format.
+	" Build a bref (title + block reference) string and return it.
+	" If there is an existing block id, return bref with existing block id. Don't create an additional block id.
+	"
+	" input (cursor in line):
+	"
 	"   - opt5: make it a function 
 	"     id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
-	" output (text):
+	"
+	" output (in register):
+	"
 	"   - opt5: make it a function  || ((xxxxxx-7560-47c5-8f8b-c93e79250e1a))
 	"
+	" if has_key(opts, 'tag') && opts['tag'] == v:true
 	if LogseqCheckIdExists()
-		let ref = RefIdLogseq()
+		let ref = RefIdLogseq(a:opts)
 	else
-		let ref = RefIdNewLogseq()
+		let ref = RefIdNewLogseq(a:opts)
 	endif
 	return ref
 endfunction
 command! RefId call RefId()
+command! RefIdWTags call RefId({'tag': v:true})
 
 function! RefId4Otl()  " SPC rou
   " id:: 36950b30-0f21-45d7-9ad9-8bd51f1072b9
@@ -753,12 +862,11 @@ function! RefIdShort()  " SPC rs
 	"   ((xxxxxx))
 	"
 	if LogseqCheckIdExists()
-		normal! j
-		let uuid = LogseqUuidExtract()
+		let line = getline(line('.') + 1)
+		let uuid = LogseqUuidExtract(line)
 		let regex_uuid = '[0-9a-f]\{8}'
 		let f02 = matchstr(uuid, regex_uuid)
 		let ref = "((" . f02 . "))"
-		normal! k^
 		let @r = ref
 		let @* = ref
 		return ref
@@ -766,8 +874,7 @@ function! RefIdShort()  " SPC rs
 endfunction
 command! RefIdShort call RefIdShort()
 
-function! RefIdLogseq() " 
-	" id:: 79383fcf-a034-4592-b4b1-5f78daee66d6
+function! RefIdLogseqFl(line, nxln, opts = {}) " 
 	" global logseq compatible ID
 	"
 	" input (file):
@@ -775,28 +882,48 @@ function! RefIdLogseq() "
 		"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
 	" output (text):
 		" ((xxxxxx-7560-47c5-8f8b-c93e79250e1a)) opt5: make it a function
-	let line = LogseqLineExtractWithoutIdString()
-	normal! j
-	let uuid = LogseqUuidExtract()
-	normal! k^
-	let uuid_ref = "((" . uuid . "))"
-	let ref = uuid_ref . " || " . line
-	let ref2 = line . " || " . uuid_ref 
 
+	let line2 = Bbl2Title(a:line, a:opts)
+	let uuid = LogseqUuidExtract(a:nxln)
+	let uuid_ref = "((" . uuid . "))"
+	let ref = uuid_ref . " || " . line2
+	let ref2 = line2 . " || " . uuid_ref 
+
+  return ref2
+endfunction
+function! RefIdLogseq(opts = {}) " 
+	" id:: 79383fcf-a034-4592-b4b1-5f78daee66d6
+	" dls-lua: local function ref_id_logseq(opts) || ((60393c40-4146-4037-9293-2de1108133f0))
+	"
+	" description:
+	" global logseq compatible ID
+	"
+	" mplm: [[20260305-mplm-RefId.vim]]
+	"
+	" input (file):
+		" - opt5: make it a function 
+		"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
+	" output (text):
+		" ((xxxxxx-7560-47c5-8f8b-c93e79250e1a)) opt5: make it a function
+	let line = Strip(getline('.'))
+	let nxln = getline(line('.') + 1)
   let fpath = g:GetCFilePath()
   let lnum = line(".")
+	let uuid = LogseqUuidExtract(nxln)
+
+	let ref2 = RefIdLogseqFl(line, nxln, a:opts)
   call g:f.rhset_refid_fp_lnum(uuid, fpath, lnum)
   " id:: af615167-09dd-4528-98ee-d98e99fd2d33
 
 	let @r = ref2
-	let @u = ref
 	let @* = ref2
   return ref2
 endfunction
 command! RefIdLogseq call RefIdLogseq()
 
-function! RefIdNewLogseq() " SPC rU id=g14978
+function! RefIdNewLogseq(opts = {}) " SPC rU
 	" id:: 2e0bf50f-3b07-4974-a07e-f7e53441a2f6
+	" dls-lua: local function ref_id_new_logseq(opts) || ((79852cc2-0b6f-4aa8-86d7-d2747342e5fc))
 	" global logseq compatible ID
 	"
 	" input:
@@ -804,8 +931,8 @@ function! RefIdNewLogseq() " SPC rU id=g14978
 	" output:
 		" - opt5: make it a function 
 		"   id:: xxxxxx-7560-47c5-8f8b-c93e79250e1a
-	LogseqUuidGenerate
-	let ref = RefIdLogseq()
+	call LogseqUuidGenerate()
+	let ref = RefIdLogseq(a:opts)
 
   return ref
 endfunction
@@ -815,7 +942,7 @@ function! Id6()
 	" input:
 		" opt5: make it a function 
 	" output:
-		" opt5: make it a function id=g_00009
+		" opt5: make it a function
 		" @link: # opt5: make it a function study_trycatch.R#r=g_00009
 	RefIdNewS
 	RemoveUrlTag
@@ -829,7 +956,7 @@ function! IdR()
 	" input:
 		" update_new_fields = function() {
 	" output:
-		" # update_new_fields = function() { # id=g_0009
+		" # update_new_fields = function() { #
 		" # update_new_fields = function() { <url:file:///~/Dropbox (BTG)/TEUIS PROJECT 05-ANALYSIS/working_library/requirements_database/scripts/prepare_rdb_data_operations.R#r=g_0009>
 	norm! A # 
 	PutGlobalId
@@ -1013,8 +1140,9 @@ function! RefIdAnywhere2()  "  id=g14477
 endfunction
 command! RefIdAnywhere2 call RefIdAnywhere2()
 
-function! RefIdAnywhere()  "  SPC rb
+function! RefIdAnywhere()
   " id:: 2d02c19a-405d-45ba-8b5a-91ed92589e3f
+	" deprecated-by: function! RefIdFromFileName()  "  SPC rB || ((c944e3f4-27c2-43ef-93cb-aecce7aaa7ea))
 	" Renamed: RefIdJournalFromAnywhere3 to RefIdAnywhere
 	"
 	" doc: function! RefIdAnywhere2()  "  || ((9d2c95c9-3de9-489b-9822-400a3f16faf9))
@@ -1048,22 +1176,30 @@ function! RefIdAnywhere()  "  SPC rb
 endfunction
 command! RefIdAnywhere call RefIdAnywhere()
 
-function! RefIdFromFileName()  "  SPC rB
-  " id:: c944e3f4-27c2-43ef-93cb-aecce7aaa7ea
-	" similar: function! RefIdAnywhere()  "  SPC rb || ((2d02c19a-405d-45ba-8b5a-91ed92589e3f))
-	"
-	" Input: (reads file name)
-	"   some-file.x
-	" Output:
-	"   [[some-file.x]]
-	"
-	let f01 = expand("%:t")
-	" [[f___fkr]] -> f/fkr
-  " let f02 = substitute(f01, '___', '\/', 'g')
-	let wikilink = substitute(f01, '.*', '[[\0]]', '')
-	let @* = wikilink
-	echo wikilink
-	return wikilink
+function! RefIdFromFileName()  "  SPC rb
+" id:: c944e3f4-27c2-43ef-93cb-aecce7aaa7ea
+ 	" pprv: function! RefIdAnywhere()  "  SPC rb || ((2d02c19a-405d-45ba-8b5a-91ed92589e3f))
+ 	" similar: function! RefIdAnywhere()  "  SPC rb || ((2d02c19a-405d-45ba-8b5a-91ed92589e3f))
+ 	"
+ 	" Input: (reads file name)
+ 	"   some-file.x
+ 	" Output:
+ 	"   [[some-file.x]]
+ 	"
+  let f01 = g:GetCFileNameWExt()
+  let ext = fnamemodify(f01, ':e')
+	" let f02 = f01
+  let f02 = ''
+  if ext == 'md'
+    let f02 = substitute(f01, '\.md$', '', '')
+  else
+    let f02 = f01
+  endif
+  let wikilink = substitute(f02, '.*', '[[\0]]', '')
+	let wl2 = substitute(wikilink, '___', '\/', 'g')
+  let @* = wl2
+  echo wl2
+  return wl2
 endfunction
 command! RefIdFromFileName call RefIdFromFileName()
 
@@ -1715,7 +1851,9 @@ endfunction
 
 function! GetBlockStartEnd()
 	" id:: b50e06f3-39e8-4b90-b059-bfa743ebaee4
-  " rfr: related: function! GetBlockNextStartEnd() || ((cfbabc88-9dc7-4999-9309-f0f011a4dbca))
+  " rltd: 
+	" function! GetBlockNextStartEnd() || ((cfbabc88-9dc7-4999-9309-f0f011a4dbca))
+	" function! GotoCBlockEnd() || ((b6b65a9f-dc05-493a-8b06-80367c15ee5a))
   "
 	" Return start and end line numbers of existing block
 	" Note: A block is group of lines that are separated from the neighbor
@@ -1725,8 +1863,8 @@ function! GetBlockStartEnd()
 	let current_line = line(".")
 	" Delete space characters in space-only lines
   call append(line('$'), '')
-  " There must be a blank line or the `end` variable is not the actual `end`
-  " of the block
+  " There must be a blank line at the end of the document. 
+	" Otherwise the `end` variable is not the actual `end` of the block
 
   let doc_end = line("$")
   normal! {)
@@ -1744,11 +1882,14 @@ function! GetBlockNextStartEnd()
   "
 	" Return start and end line numbers of next block
 	"
+	let current_line = line(".")
 	let [start, end] = GetBlockStartEnd()
 	normal! }
+	normal! }
+	let [nxstart, nxend] = GetBlockStartEnd()
+	call GotoLine(current_line)
 
-  " wip
-	return [start, end]
+	return [nxstart, nxend]
 endfunction
 
 function! IsTableTitle(str)
@@ -2709,7 +2850,23 @@ function _G.find_files_from_wikilink_nogitignore(filename)
 end
 EOF
 
-function! GetWikilinkArg(filename)
+function! GetTwitterPostId(twitter_url)
+  " id:: b6ed0447-c8ee-4f63-a745-4f7e59a622ef
+  " date:: 20260414
+	" Description: Get post id from a twitter post url
+	"
+	" input: 
+	"   https://x.com/saimagnate/status/2033045393995608331
+	"
+	" result:
+	"		2033045393995608331
+	"
+  let twitter_url = a:twitter_url
+  let [is_post_id, post_id] = GrepInString('status/\zs\d\+', twitter_url)
+	return post_id
+endfunction
+
+function! GetWikilinkArg(filename)  " #prg/vim
   " id:: fd43e189-c9eb-430c-8148-100a0672bcb2
 	" input: 
 	"   20231014-rtc-Yatirim101-Videolari
@@ -2723,7 +2880,9 @@ function! GetWikilinkArg(filename)
   "		dir/file-with-ext.txt
 	"
   let f01 = a:filename
-  let [is_dir, tmp] = GrepInString('\.\w\+$', f01)
+  " let [is_dir, tmp] = GrepInString('\.\w\+$', f01)
+  let [is_dir, tmp] = GrepInString('\.\w\w\w\w\w\+$', f01)
+  let [is_ext, tmp] = GrepInString('\.\w\w\?\w\?\w\?$', f01)
 	if is_dir
     " echo "dir path"
     let f03 = f01
@@ -2733,7 +2892,12 @@ function! GetWikilinkArg(filename)
     let f03 = substitute(f01, '\/', '___', 'g')
     " substitute `/` with `___`. they are used as namespace separators
 	endif
-	return f03
+	if is_ext
+    let f04 = f03
+	else
+    let f04 = substitute(f03, '$', '.md', '')
+	endif
+	return f04
 endfunction
 
 function! GetWikilink()
@@ -2949,6 +3113,9 @@ function! GotoRef(grepper) " SPC fD id=g15022
   if refType == g:RefType.require
     call GotoBlockRef(ref, grepper)
   endif
+  if refType == g:RefType.nu_path
+    call GotoBlockRef(ref, grepper)
+  endif
 
 endfunction
 command! GotoRef call GotoRef("")
@@ -3020,7 +3187,11 @@ function! GotoBlockDefBufferNoJump()  " gQ
 	let [is_block_def, ref03] = GrepInString(g:rgx.is_block_def, line)
 	let [is_wikilink, ref02] = GrepInString(g:rgx.is_wikilink, line)
 	let [is_quoted, ref_quoted] = GrepInString(g:rgx.quoted, line)
+	let [is_url, ref_twitter_url] = GrepInString(g:rgx.is_twitter_url, line)
 	let ref = expand('<cWORD>')
+	if is_url
+		let ref = GetTwitterPostId(ref_twitter_url)
+	endif
 	if is_quoted
 		let ref = ref_quoted
 	endif
@@ -3137,7 +3308,7 @@ function! GotoBlockDef(ref) " SPC fd
 endfunction
 command! GotoBlockDef call GotoBlockDef("")
 
-function GrepInString(pattern, string)
+function! GrepInString(pattern, string)
 	" id:: 254af958-f8a5-48be-8e35-9ea5fa71bdaa
 	" rfr: [[20231018-Vimscript-Grep-Function]] <url:file:///~/projects/study/logseq-study/pages/20231018-Vimscript-Grep-Function.md#r=g15043>
 
@@ -3385,6 +3556,9 @@ command! OpenBufferFLine call OpenBufferFLine()
 
 function! GetRefArg(line) 
   " id:: c639de96-98d0-4152-8718-62bae2c089ce
+	" rfrmap:
+	"   debug: [[20250915-debug-GetRefArg.vim]]
+	"
 	" input: 
 	"
 	"   ((2f128e0f-....-46ad-894a-de3265ae8b26))
@@ -3397,13 +3571,13 @@ function! GetRefArg(line)
 	"
 	"   2f128e0f-....-46ad-894a-de3265ae8b26 
 	"
-  " debug: [[20250915-debug-GetRefArg.vim]]
-  "
 	let line = a:line
 	let ref = ""
 	let [is_blocklink, ref01] = GrepInString(g:rgx.is_blocklink, line)
 	" let [is_linelink, ref01] = GrepInString('\(((\)\@<=[^)]\+\())\)\@=', line)
 	let [is_wikilink, ref02] = GrepInString(g:rgx.is_wikilink, line)
+
+	let [is_cllb_repo_link, ref_repo] = GrepInString(g:rgx.is_cllb_repo_link, line)
 
 	let [is_block_def, ref03] = GrepInString(g:rgx.is_block_def, line)
 	if !is_block_def
@@ -3497,7 +3671,16 @@ function! GetRefArg(line)
 	let [is_vimhelp, ref10] = GrepInString(g:rgx.is_utl_vimhelp, line)
 	"
 
+	let [is_nu_path, ref11] = GrepInString(g:rgx.is_nu_path, line)
+
 	let [is_url, ref_url] = GrepInString(g:rgx.is_url, line)
+
+	let [is_simplenote, ref_simplenote] = GrepInString(g:rgx.is_simplenote, line)
+
+	let [is_ex_command, ref12] = GrepInString(g:rgx.ex_command, line)
+
+	" wip: " run command  || ((bc538a2e-6221-42fe-a1cd-967a281eff9b))
+	" let [is_command, ref_command] = GrepInString(g:rgx.is_command, line)
 
 	let debug = {
 					\ 'is_block_def': is_block_def,
@@ -3510,14 +3693,24 @@ function! GetRefArg(line)
 					\ 'is_script_arg': is_script_arg,
 					\ 'is_quoted_filename': is_quoted_filename,
 					\ 'is_unquoted_filename': is_unquoted_filename,
-					\ 'is_vimhelp': is_vimhelp
+					\ 'is_vimhelp': is_vimhelp,
+					\ 'is_nu_path': is_nu_path,
+					\ 'is_simplenote': is_simplenote
 					\}
 	call WriteRunlogVim("# GetRefArg():")
 	call WriteRunlogVim(string(debug))
 
 	let refType = ''
+	if is_nu_path
+    let ref = ref11
+    let refType = g:RefType.nu_path
+	endif
   if is_url
     let ref = ref_url
+    let refType = g:RefType.url
+  endif
+  if is_simplenote
+    let ref = ref_simplenote
     let refType = g:RefType.url
   endif
   if is_block_def
@@ -3528,12 +3721,8 @@ function! GetRefArg(line)
 		let ref = ref06
     let refType = g:RefType.wikitag
 	endif
-	if is_blocklink
-		let ref = ref01
-    let refType = g:RefType.blocklink
-	endif
-	if is_wikilink
-		let ref = GetWikilinkArg(ref02)
+	if is_cllb_repo_link
+		let ref = GetWikilinkArg(ref_repo)
     let refType = g:RefType.wikilink
 	endif
 	if is_filepath && !is_wikilink
@@ -3553,6 +3742,14 @@ function! GetRefArg(line)
     let ref = ref08
     let refType = g:RefType.script_arg
   endif
+	if is_wikilink
+		let ref = GetWikilinkArg(ref02)
+    let refType = g:RefType.wikilink
+	endif
+	if is_blocklink
+		let ref = ref01
+    let refType = g:RefType.blocklink
+	endif
 	if empty(refType)
 		if is_quoted_filename
 			let ref = ref09
@@ -3567,6 +3764,11 @@ function! GetRefArg(line)
     let ref = substitute(ref10b, ">", "", "")
     let refType = g:RefType.vimhelp
 	endif
+	if is_ex_command
+		let ref = ref12
+    let refType = g:RefType.ex_command
+	endif
+	call WriteRunlogVim(string(ref))
 	return [ref, refType]
 endfunction
 command! GetRefArg call GetRefArg()
@@ -3614,6 +3816,7 @@ function! GetRefArg20241011(line)
   let pattern = '\v(<' . words . '\(")@<=([^"]+)("\))@='
   " id:: ebd0ee1d-76db-48e3-a9df-2d0f53b634d4
 	let [is_require, ref07] = GrepInString(pattern, line)
+
 
   if is_block_def
     let ref = ref03
@@ -3931,9 +4134,12 @@ command! SourceVimWk call SourceVimWk()
 function! UpdateWk8Source()  " SPC dvsu
   " id:: 715fa587-9ac7-4acf-96dd-e0baca12e23d
 	lua require('user.mert-lua').packagePathAdg()
-	source /Users/mertnuhoglu/prj/myrepo/logseq-myrepo/exmp/20250319-update-wk-tags/20250508-dfl-root-to-stnd.lua
+	" source /Users/mertnuhoglu/prj/myrepo/logseq-myrepo/exmp/20250319-update-wk-tags/20250508-dfl-root-to-stnd.lua
 	source /Users/mertnuhoglu/prj/myrepo/logseq-myrepo/exmp/20250319-update-wk-tags/20250509-dfl-wk-update.lua
 	SourceVimWk
 endfunction
 command! UpdateWk8Source call UpdateWk8Source()
+
+
+
 
