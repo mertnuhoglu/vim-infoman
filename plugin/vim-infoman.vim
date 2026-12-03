@@ -2,6 +2,10 @@
 " ((b50e06f3-39e8-4b90-b059-bfa743ebaee4)) || function! GetBlockStartEnd()
 " BDocument-List-myr.mdasic commands:
 "
+" f/ndx:
+  " function! GotoCLine() " gL   || ((f09fe9e3-461e-4563-9e7f-8d49f8046fea))
+  " function! GotoBlockDefBufferInOtherWindow() " g*   || ((22fb9bc7-0828-40d2-80f3-daa532d8f90e))
+  " function! RefIdYaml()   " SPC ry  || ((8ff8710a-5fd9-4aec-9e2f-14ba332e2df7))
 " local function gotoDef() -- SPC ffe or İ || ((1348ce1d-805d-431c-a2a2-83d57b7e941f))
 	" mapping: İ -> gotoDef || ((283cfd73-703c-4374-a120-067e2ffaf9c2))
 	" command! GotoDef || ((d3246cd2-4b88-4427-926e-b75e1817c5c7))
@@ -22,6 +26,7 @@
 " ((2e0bf50f-3b07-4974-a07e-f7e53441a2f6)) || function! RefIdNewLogseq() " SPC rU
 " SPC rj function! RefIdJournal()  <url:file:///~/.vim/bundle/vim-infoman/plugin/vim-infoman.vim#r=g13761>
 " function! RefIdLogseq() " SPC ru  || ((79383fcf-a034-4592-b4b1-5f78daee66d6))
+" function! RefIdYaml()   " SPC ry
 " function! GotoBlockDefBuffer() " gq g* || ((1494d523-ca2b-47e4-a556-fec429ca1427))
 " RefIdS = IdP
 " RefLine
@@ -828,6 +833,38 @@ endfunction
 command! RefId call RefId()
 command! RefIdWTags call RefId({'tag': v:true})
 
+function! RefIdWFile(opts = {})  " SPC ru
+	" id:: 7beea565-31fa-47a9-9d63-6202bfe0b7d4
+	"
+	" dls-lua: local function ref_id(opts) || ((41765602-76a6-4da6-952c-ce8f5d6f44e0))
+	"
+	" description:
+	" Build a wikilink
+	" Build a bref (title + block reference) string 
+	" Concat them
+	"
+	" input (cursor in line):
+	"
+	"   - function! RefIdWFile ...
+	"     id:: xxxxxx-...
+	"
+	" output (in register):
+	"
+	"   - [[vim-infoman.vim]] > function! RefIdWFile(opts = {})  " SPC ru || ((7beea565-31fa-47a9-9d63-6202bfe0b7d4))
+	"
+	" if has_key(opts, 'tag') && opts['tag'] == v:true
+	let wl = RefIdFromFileName()
+	if LogseqCheckIdExists()
+		let ref = RefIdLogseq(a:opts)
+	else
+		let ref = RefIdNewLogseq(a:opts)
+	endif
+	let rs = wl . " > " . ref
+	let @* = rs
+	return rs
+endfunction
+command! RefIdWFile call RefIdWFile()
+
 function! RefId4Otl()  " SPC rou
   " id:: 36950b30-0f21-45d7-9ad9-8bd51f1072b9
 	" global logseq compatible ID
@@ -937,6 +974,202 @@ function! RefIdNewLogseq(opts = {}) " SPC rU
   return ref
 endfunction
 command! RefIdNewLogseq call RefIdNewLogseq()
+
+function! YamlRefIdDocRange(lnum)
+	" Line range of the YAML document that contains a:lnum.
+	" A document is bounded by lines that are only `---`.
+	" The separator lines themselves are outside the range.
+	" Cursor on a `---` line selects the document that follows it.
+	" An empty range (start > end) means there is no document body yet.
+	let last = line('$')
+	if last < 1
+		return [1, 0]
+	endif
+	let lnum = a:lnum
+	if lnum < 1
+		let lnum = 1
+	elseif lnum > last
+		let lnum = last
+	endif
+
+	if getline(lnum) =~# '^\s*---\s*$'
+		let start = lnum + 1
+	else
+		let start = lnum
+		while start > 1 && getline(start - 1) !~# '^\s*---\s*$'
+			let start -= 1
+		endwhile
+	endif
+
+	let end = last
+	let i = start
+	while i <= last
+		if getline(i) =~# '^\s*---\s*$'
+			let end = i - 1
+			break
+		endif
+		let i += 1
+	endwhile
+	if start > last
+		let end = last
+	endif
+	return [start, end]
+endfunction
+
+function! YamlRefIdFind(start, end)
+	if a:start > a:end
+		return ''
+	endif
+	for n in range(a:start, a:end)
+		let ln = getline(n)
+		if ln =~# '^\s*refid\s*:'
+			return ln
+		endif
+	endfor
+	return ''
+endfunction
+
+function! YamlScalarValue(raw)
+	let s = substitute(a:raw, '^\s\+', '', '')
+	let s = substitute(s, '\s\+$', '', '')
+	if len(s) >= 2 && s[0] ==# '"'
+		let i = 1
+		let out = ''
+		while i < len(s)
+			if s[i] ==# '\' && i + 1 < len(s)
+				let out .= s[i + 1]
+				let i += 2
+			elseif s[i] ==# '"'
+				return out
+			else
+				let out .= s[i]
+				let i += 1
+			endif
+		endwhile
+	elseif len(s) >= 2 && s[0] ==# "'"
+		let i = 1
+		let out = ''
+		while i < len(s)
+			if s[i] ==# "'" && i + 1 < len(s) && s[i + 1] ==# "'"
+				let out .= "'"
+				let i += 2
+			elseif s[i] ==# "'"
+				return out
+			else
+				let out .= s[i]
+				let i += 1
+			endif
+		endwhile
+	endif
+	return substitute(s, '\s\+#.*$', '', '')
+endfunction
+
+function! YamlKeyValue(line)
+	if a:line =~# '^\s*$' || a:line =~# '^\s*#' || a:line =~# '^\s*---\s*$'
+		return ['', '']
+	endif
+	let m = matchlist(a:line, '^\s*\(.\{-}\)\s*:\s*\(.*\)$')
+	if empty(m)
+		return ['', '']
+	endif
+	let key = m[1]
+	if len(key) >= 2 && (key[0] ==# '"' || key[0] ==# "'")
+		let key = key[1:-2]
+	endif
+	return [key, YamlScalarValue(m[2])]
+endfunction
+
+function! YamlRefIdTitleRank(key)
+	if a:key =~? '^title$'
+		return 1
+	elseif a:key =~? '[_-]title$'
+		return 2
+	elseif a:key =~? '^name$'
+		return 3
+	elseif a:key =~? '[_-]name$'
+		return 4
+	endif
+	return 0
+endfunction
+
+function! YamlRefIdTitle(start, end)
+	let best = ''
+	let best_rank = 99
+	if a:start > a:end
+		return ''
+	endif
+	for n in range(a:start, a:end)
+		let kv = YamlKeyValue(getline(n))
+		let rank = YamlRefIdTitleRank(kv[0])
+		if rank > 0 && rank < best_rank && kv[1] !=# ''
+			let best = kv[1]
+			let best_rank = rank
+		endif
+	endfor
+	return best
+endfunction
+
+function! YamlRefIdReflink(start, end)
+	let refLine = YamlRefIdFind(a:start, a:end)
+	let uuid = LogseqUuidExtract(refLine)
+	if uuid ==# ''
+		return ''
+	endif
+	let title = YamlRefIdTitle(a:start, a:end)
+	return title . ' || ((' . uuid . '))'
+endfunction
+
+function! RefIdYaml()   " SPC ry #myst/kybd
+  " id:: 8ff8710a-5fd9-4aec-9e2f-14ba332e2df7
+  " date:: 20261020
+	" spcs:: vim: yaml: refid property tanımlama   || ((666c44f8-b8a9-483a-8c58-8a1468d99e11))
+	"
+	" Insert a YAML refid property at the current line.
+	" The new line keeps that line's indentation.
+	" A `---` line is left in place and the property is inserted on the next line.
+	" If this YAML document already has a refid key, leave the buffer unchanged.
+	" Documents are separated by a `---` line.
+	"
+	" Copy a reflink to the @r and @* registers:
+	"   {title} || (({refid}))
+	" title is a title or name property of the same document.
+	" An exact title wins over *_title, then name, then *_name.
+	"
+	" input (cursor on origin_chat_title):
+	"   origin_chat_url: https://example
+	"   origin_chat_title: "Daily Follow-Up Message Template - Grok"
+	" output (buffer):
+	"   origin_chat_url: https://example
+	"   refid: "841ae268-4dc9-4934-8ff3-4449e56f83b3"
+	"   origin_chat_title: "Daily Follow-Up Message Template - Grok"
+	" output (register):
+	"   Daily Follow-Up Message Template - Grok || ((841ae268-4dc9-4934-8ff3-4449e56f83b3))
+	let lnum = line('.')
+	let cur = getline(lnum)
+	let range = YamlRefIdDocRange(lnum)
+	let existing = YamlRefIdFind(range[0], range[1])
+	if existing ==# ''
+		let uuid = GenUuid()
+		if cur =~# '^\s*---\s*$'
+			call append(lnum, 'refid: "' . uuid . '"')
+		else
+			let indent = matchstr(cur, '^\s*')
+			let refLine = indent . 'refid: "' . uuid . '"'
+			if cur =~# '^\s*$'
+				call setline(lnum, refLine)
+			else
+				call append(lnum - 1, refLine)
+			endif
+		endif
+	endif
+
+	let range = YamlRefIdDocRange(line('.'))
+	let reflink = YamlRefIdReflink(range[0], range[1])
+	let @r = reflink
+	let @* = reflink
+	return reflink
+endfunction
+command! RefIdYaml call RefIdYaml()
 
 function! Id6()
 	" input:
@@ -1296,6 +1529,7 @@ function! IdPair() " SPC rp
   let src_spaces = repeat(' ', indent('.') + 2)
 	normal! 't
 	let dest = RefId()
+	PutBref2Crnt
   let dest_spaces = repeat(' ', indent('.') + 2)
   let rtrn = dest_spaces . "rtrn:: " . src
 	" call append(line("."), [getline(line(".")+1), rtrn])
@@ -2062,7 +2296,8 @@ function! ConvertYuml2DataDictionary()
 	%left
 	v/[[\]]/le 1
 	norm! gg0
-	let @s = 'ma/]mb''awye0j''bkI*nj'
+	let @s = 'ma/]
+mb''awye0j''bkI*nj'
 	"norm! @s
 	"norm! 100@s
 	"g/^]\|\[/d
@@ -2868,29 +3103,37 @@ endfunction
 
 function! GetWikilinkArg(filename)  " #prg/vim
   " id:: fd43e189-c9eb-430c-8148-100a0672bcb2
+	" debug:: [[20261006-debug-GetWikilinkArg.vim]]
+	" debug:: prn: [[20250915-debug-GetRefArg.vim]]
+	"
+	" Rules:
+	"
+	" if there is no file extension, default extension is md
+	" if there is one slash '/' in the file name with no file extension, interpret it as namespace sepataror
+	" if there are more than one slashes or there is a file extension, interpret slashes as directory path separators
+	" grok:: [[20261006-094730-grok-fix-getwikilinkarg-slash-and-extension-rules.md]]
+	"
 	" input: 
 	"   20231014-rtc-Yatirim101-Videolari
 	"   f/fkr
   "   dir/file-with-ext.txt
-	"   lua/20240924-Lua--Which-Key-Table-2-Specs-Table-1004-144922.lua
+  "   dir1/dir2/file
 	"
-	" result:
-	"		20231014-rtc-Yatirim101-Videolari
-	"		f___fkr
+	" expected result:
+	"		20231014-rtc-Yatirim101-Videolari.md
+	"		f___fkr.md
   "		dir/file-with-ext.txt
+  "   dir1/dir2/file.md
 	"
   let f01 = a:filename
-  " let [is_dir, tmp] = GrepInString('\.\w\+$', f01)
-  let [is_dir, tmp] = GrepInString('\.\w\w\w\w\w\+$', f01)
-  let [is_ext, tmp] = GrepInString('\.\w\w\?\w\?\w\?$', f01)
-	if is_dir
-    " echo "dir path"
-    let f03 = f01
-    " leave `/` in place. they are used as directory separators
-	else
+  let [is_ext, tmp] = GrepInString('\.\w\+$', f01)
+  let slash_count = count(f01, '/')
+	if !is_ext && slash_count == 1
     " [[f/fkr]] -> f___fkr
     let f03 = substitute(f01, '\/', '___', 'g')
-    " substitute `/` with `___`. they are used as namespace separators
+	else
+    " leave `/` in place. they are directory separators, or there is no slash
+    let f03 = f01
 	endif
 	if is_ext
     let f04 = f03
@@ -3176,6 +3419,9 @@ command! GotoBlockRef call GotoBlockRef("", "")
 function! GotoBlockDefBufferNoJump()  " gQ
 	" id:: d56e5382-6be1-4713-ac85-685b8ce3b7ce
 	" rfr: sibling: function! GotoBlockDefBuffer() " gq g* || ((1494d523-ca2b-47e4-a556-fec429ca1427))
+	"
+	" grok:: [[20261203-105805-grok-fix-gotoblockdefbuffer-jump-and-hlsearch.md]]
+	"
 	" input: 
 	"   some text with ((<uuid>))
 	"
@@ -3206,6 +3452,11 @@ function! GotoBlockDefBufferNoJump()  " gQ
 	endif
 
 	let @/ = ref
+	" Make matches highlight like after normal `n` / `*`.
+	" Assigning @/ alone does not turn highlighting on; `n` sets v:hlsearch.
+	call histadd('search', ref)
+	set hlsearch
+	let v:hlsearch = 1
   return ref
 endfunction
 command! GotoBlockDefBufferNoJump call GotoBlockDefBufferNoJump()
@@ -3225,8 +3476,28 @@ function! GotoWORD() " g*
 endfunction
 command! GotoWORD call GotoWORD()
 
+function! GotoCLine() " gL #myst/kybd #prg/vim
+  " id:: f09fe9e3-461e-4563-9e7f-8d49f8046fea
+  " date:: 20261025
+	" input: 
+	"   some-line
+	"
+	" result:
+	"   search the following string in buffer: some-line
+	"
+	let line = getline(".")
+	let @/ = line
+	normal! n
+  return line
+endfunction
+command! GotoCLine call GotoCLine()
+
 function! GotoBlockDefBuffer() " gq g*
 	" id:: 1494d523-ca2b-47e4-a556-fec429ca1427
+	" Cursor is on top a line that contains a uuid (reflink/refdef).
+	" Cursor will move to the next line that contains the same uuid. 
+	" It should work like the normal command `*`.
+	"
 	" input: 
 	"   some text with ((<uuid>))
 	"
@@ -3234,31 +3505,35 @@ function! GotoBlockDefBuffer() " gq g*
 	"   search the following string in buffer: <uuid>
 	"
 	let ref = GotoBlockDefBufferNoJump()
-	normal! N
+	normal! n
   return ref
 endfunction
 command! GotoBlockDefBuffer call GotoBlockDefBuffer()
 
-function! GotoBlockDefBufferInOtherWindow() " g*
+function! GotoBlockDefBufferInOtherWindow() " g* #myst/scrp #prg/vim
+  " id:: 22fb9bc7-0828-40d2-80f3-daa532d8f90e
+  " date:: 20261203
 	" input: 
 	"   some text with ((<uuid>))
 	"
 	" result:
 	"   search the following string in buffer: <uuid>
 	"
-	let ref = GotoBlockDefBuffer()
-	wincmd p
-	normal! N
-	normal! zv
-	normal! V
+	let ref = GotoBlockDefBufferNoJump()
+	only
+	SplitVertical
+	normal! n
+	normal! zt
   return ref
 endfunction
 command! GotoBlockDefBufferInOtherWindow call GotoBlockDefBufferInOtherWindow()
 
 nnoremap g* :GotoWORD<CR>
+nnoremap gL :GotoCLine<CR>
 nnoremap gq :GotoBlockDefBuffer<CR>
 nnoremap gb :GotoBlockDefBufferInOtherWindow<CR>
-nnoremap gQ :GotoBlockDefBufferNoJump<CR>
+" nnoremap gQ :GotoBlockDefBufferNoJump<CR>
+nnoremap gQ :GotoBlockDefBufferInOtherWindow<CR>
 
 function! GotoLineWSameText() " gS 
 	" id:: 1aa8bd57-b350-4472-a805-dcc5ee93c865
@@ -3743,7 +4018,8 @@ function! GetRefArg(line)
     let refType = g:RefType.script_arg
   endif
 	if is_wikilink
-		let ref = GetWikilinkArg(ref02)
+		let path = GetWikilinkArg(ref02)
+		let ref = fnamemodify(path, ':t')
     let refType = g:RefType.wikilink
 	endif
 	if is_blocklink
@@ -3867,6 +4143,12 @@ function! GotoDefHorizontal() " SPC ıs
 	GotoDef
 endfunction
 command! GotoDefHorizontal call GotoDefHorizontal()
+
+function! GotoDefTab() " SPC ıt
+	tab split
+	GotoDef
+endfunction
+command! GotoDefTab call GotoDefTab()
 
 command! GotoDef lua require("user.mert-lua-nvim").gotoDef()  
   " id:: d3246cd2-4b88-4427-926e-b75e1817c5c7
